@@ -1,13 +1,26 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 
 // API base URL
-const API_BASE = window.location.hostname === 'localhost' && window.location.port === '3000'
-  ? 'http://localhost:8000/api'
-  : '/api';
+const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
-const WS_URL = window.location.hostname === 'localhost' && window.location.port === '3000'
-  ? 'ws://localhost:8000/ws'
-  : `ws://${window.location.host}/ws`;
+function resolveWebSocketUrl() {
+  const configuredUrl = import.meta.env.VITE_WS_URL?.trim();
+
+  if (configuredUrl) {
+    if (configuredUrl.startsWith('http://')) return configuredUrl.replace('http://', 'ws://');
+    if (configuredUrl.startsWith('https://')) return configuredUrl.replace('https://', 'wss://');
+    if (configuredUrl.startsWith('/')) {
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      return `${protocol}//${window.location.host}${configuredUrl}`;
+    }
+    return configuredUrl;
+  }
+
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${protocol}//${window.location.host}/ws`;
+}
+
+const WS_URL = resolveWebSocketUrl();
 
 // ============ Hook: useWebSocket ============
 function useWebSocket(onMessage) {
@@ -180,6 +193,41 @@ function LoadingSpinner() {
   );
 }
 
+function ScrapeOverlay({ progress }) {
+  return (
+    <div className="fixed inset-0 z-50 bg-dark-900/85 backdrop-blur-sm flex items-center justify-center px-4">
+      <div className="w-full max-w-md rounded-2xl border border-dark-500 bg-dark-800/95 p-6 shadow-2xl shadow-black/50">
+        <div className="flex items-center gap-3 mb-4">
+          <div className="w-10 h-10 rounded-full border-4 border-dark-600 border-t-blue-500 animate-spin"></div>
+          <div>
+            <p className="text-lg font-semibold text-white">Refreshing leaderboard</p>
+            <p className="text-sm text-gray-400">Scanning live provider data</p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 mb-4">
+          <div className="rounded-xl border border-dark-600 bg-dark-700/60 p-3">
+            <p className="text-xs uppercase tracking-wide text-gray-500">LLMs scanned</p>
+            <p className="mt-1 text-3xl font-bold text-white">{progress.totalModels}</p>
+          </div>
+          <div className="rounded-xl border border-dark-600 bg-dark-700/60 p-3">
+            <p className="text-xs uppercase tracking-wide text-gray-500">Providers done</p>
+            <p className="mt-1 text-3xl font-bold text-white">
+              {progress.completedProviders}/{progress.totalProviders || '...'}
+            </p>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-blue-500/20 bg-blue-500/10 px-3 py-2 text-sm text-blue-200">
+          {progress.currentProvider
+            ? `Currently checking ${progress.currentProvider}`
+            : 'Preparing provider scan...'}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function ModelRow({ model, rank }) {
   return (
     <tr className="border-b border-dark-600/50 hover:bg-dark-700/50 transition-colors">
@@ -295,6 +343,12 @@ export default function App() {
   
   // Notification
   const [notification, setNotification] = useState(null);
+  const [scrapeProgress, setScrapeProgress] = useState({
+    totalModels: 0,
+    completedProviders: 0,
+    totalProviders: 0,
+    currentProvider: '',
+  });
 
   // Custom weights
   const [weights, setWeights] = useState({ context_window: 25, rate_limit: 30, agentic: 25, coding: 20 });
@@ -488,8 +542,29 @@ export default function App() {
 
   // WebSocket for real-time updates
   const handleWSMessage = useCallback((msg) => {
+    if (msg.type === 'scrape_progress') {
+      setScraping(true);
+      setScrapeProgress({
+        totalModels: msg.data?.total_models || 0,
+        completedProviders: msg.data?.completed_providers || 0,
+        totalProviders: msg.data?.total_providers || 0,
+        currentProvider: msg.data?.current_provider || '',
+      });
+      setNotification({
+        type: 'info',
+        message: `Scanned ${msg.data?.total_models || 0} LLMs so far${msg.data?.current_provider ? ` • ${msg.data.current_provider}` : ''}`,
+      });
+      return;
+    }
+
     if (msg.type === 'scrape_complete') {
       setNotification({ type: 'success', message: `Scraping complete! Found ${msg.data?.total_models || 'new'} models.` });
+      setScrapeProgress({
+        totalModels: msg.data?.total_models || 0,
+        completedProviders: msg.data?.total_providers || 0,
+        totalProviders: msg.data?.total_providers || 0,
+        currentProvider: '',
+      });
       fetchModels();
       fetchStats();
       fetchProviders();
@@ -515,9 +590,18 @@ export default function App() {
   // Trigger scrape
   const triggerScrape = async () => {
     setScraping(true);
+    setScrapeProgress({
+      totalModels: 0,
+      completedProviders: 0,
+      totalProviders: providers.length,
+      currentProvider: '',
+    });
     setNotification({ type: 'info', message: 'Scraping in progress...' });
     try {
-      await fetch(`${API_BASE}/scrape`, { method: 'POST' });
+      const response = await fetch(`${API_BASE}/scrape`, { method: 'POST' });
+      if (!response.ok) {
+        throw new Error(`Scrape request failed with status ${response.status}`);
+      }
     } catch (err) {
       setNotification({ type: 'error', message: 'Scrape failed!' });
       setScraping(false);
@@ -536,6 +620,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen p-4 md:p-6 lg:p-8 max-w-[1600px] mx-auto">
+      {scraping && <ScrapeOverlay progress={scrapeProgress} />}
       {/* Header */}
       <header className="mb-8">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
@@ -562,7 +647,7 @@ export default function App() {
               {scraping ? (
                 <>
                   <svg className="animate-spin w-4 h-4" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" opacity="0.25"/><path d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" fill="currentColor"/></svg>
-                  Scraping...
+                  {scrapeProgress.totalModels > 0 ? `Scanning ${scrapeProgress.totalModels} LLMs...` : 'Scraping...'}
                 </>
               ) : (
                 <>

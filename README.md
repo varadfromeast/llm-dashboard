@@ -1,6 +1,6 @@
 # 🏆 Free LLM Leaderboard
 
-A real-time ranking dashboard for free LLM providers and models. Tracks, scores, and compares free-tier AI models across 9 providers.
+A real-time ranking dashboard for free LLM providers and models. Tracks, scores, and compares live free-tier AI models across public provider sources.
 
 ![Dashboard Preview](https://img.shields.io/badge/status-live-brightgreen)
 ![Providers](https://img.shields.io/badge/providers-9-blue)
@@ -8,7 +8,7 @@ A real-time ranking dashboard for free LLM providers and models. Tracks, scores,
 
 ## ✨ Features
 
-- **9 Provider Coverage**: OpenRouter, Groq, Google AI Studio, HuggingFace, GitHub Models, Cloudflare Workers AI, Together AI, Fireworks AI, Cerebras
+- **Live Provider Coverage**: OpenRouter, Groq, Google AI Studio, Cohere
 - **Smart Ranking**: Multi-factor scoring (context window, rate limits, agentic capabilities, coding prowess)
 - **Real-time Updates**: WebSocket-powered live dashboard
 - **Filtering & Sorting**: Filter by provider, capabilities (tool calling, reasoning, vision, etc.)
@@ -78,7 +78,7 @@ Open http://localhost:3000 (frontend proxies to backend on :8000)
 │  Context Score + Rate Score + Agentic + Coding      │
 ├─────────────────────────────────────────────────────┤
 │              Scraper Layer (Async)                   │
-│  OpenRouter│Groq│Google│HF│GitHub│CF│Together│FW│CB  │
+│  OpenRouter│Groq│Google│Cohere              │
 ├─────────────────────────────────────────────────────┤
 │                    SQLite                            │
 │  models │ scrape_runs                               │
@@ -153,12 +153,7 @@ free-llm-leaderboard/
 │   │   │   ├── openrouter.py    # OpenRouter scraper
 │   │   │   ├── groq.py          # Groq scraper
 │   │   │   ├── google.py        # Google AI Studio scraper
-│   │   │   ├── huggingface.py   # HuggingFace scraper
-│   │   │   ├── github_models.py # GitHub Models scraper
-│   │   │   ├── cloudflare.py    # Cloudflare Workers AI scraper
-│   │   │   ├── together.py      # Together AI scraper
-│   │   │   ├── fireworks.py     # Fireworks AI scraper
-│   │   │   └── cerebras.py      # Cerebras scraper
+│   │   │   └── cohere.py        # Cohere scraper
 │   │   ├── services/
 │   │   │   ├── ranking.py       # Scoring engine
 │   │   │   ├── scraper_service.py # Orchestration service
@@ -191,9 +186,9 @@ free-llm-leaderboard/
 
 ## 🤝 Contributing
 
-1. Add new providers in `backend/app/scrapers/`
+1. Add new live-data providers in `backend/app/scrapers/`
 2. Register in `backend/app/scrapers/registry.py`
-3. Update model lists with accurate rate limits
+3. Use official public APIs or docs pages, not curated model lists
 4. Run tests before submitting
 
 ## 📄 License

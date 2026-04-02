@@ -6,7 +6,7 @@ from typing import List, Optional
 
 from app.models import database as db_module
 from app.scrapers.base import ModelData
-from app.scrapers.registry import get_all_scrapers, get_scraper_by_name
+from app.scrapers.registry import ALL_SCRAPERS, get_all_scrapers, get_scraper_by_name
 from app.services.ranking import RankingEngine
 from app.api.websocket import broadcast_update
 from app.utils import utc_now
@@ -18,17 +18,18 @@ ranking_engine = RankingEngine()
 
 async def run_all_scrapers() -> dict:
     """Run all scrapers and store results."""
+    scrapers = get_all_scrapers()
     results = {
         "total_models": 0,
         "providers": {},
         "errors": [],
         "started_at": utc_now().isoformat(),
+        "total_providers": len(scrapers),
     }
-    
-    scrapers = get_all_scrapers()
+
     all_models: List[ModelData] = []
     
-    for scraper in scrapers:
+    for index, scraper in enumerate(scrapers, start=1):
         provider = scraper.PROVIDER_NAME
         run = None
         
@@ -90,6 +91,16 @@ async def run_all_scrapers() -> dict:
             results["errors"].append({"provider": provider, "error": str(e)})
         
         finally:
+            await broadcast_update({
+                "type": "scrape_progress",
+                "data": {
+                    "current_provider": provider,
+                    "completed_providers": index,
+                    "total_providers": results["total_providers"],
+                    "total_models": results["total_models"],
+                    "provider_result": results["providers"].get(provider, {}),
+                },
+            })
             await scraper.close()
     
     # Rank all models
@@ -142,7 +153,7 @@ async def run_single_scraper(provider_name: str) -> dict:
 async def _store_models(models: List[ModelData]):
     """Store scraped models in database."""
     async with db_module.async_session() as session:
-        from sqlalchemy import select, delete
+        from sqlalchemy import select, delete, update
         
         # Collect active model keys from this scrape
         active_keys = {(m.provider, m.model_id) for m in models}
@@ -216,8 +227,7 @@ async def _store_models(models: List[ModelData]):
                 )
                 session.add(new_model)
         
-        # Mark models from scraped providers as inactive if not in this scrape
-        # Only affects providers that were actually scraped (not all providers)
+        # Mark models from scraped providers as inactive if not in this scrape.
         scraped_providers = {m.provider for m in models}
         if scraped_providers:
             from sqlalchemy import and_
@@ -232,14 +242,14 @@ async def _store_models(models: List[ModelData]):
                             )
                         ).values(is_active=False)
                     )
-                # If provider_model_ids is empty, all models for that provider should be deactivated
-                else:
-                    await session.execute(
-                        db_module.Model.__table__.update().where(
-                            db_module.Model.provider == provider,
-                        ).values(is_active=False)
-                    )
-        
+        # Remove old active providers that are no longer backed by a live scraper.
+        active_provider_names = {scraper.PROVIDER_NAME for scraper in ALL_SCRAPERS}
+        await session.execute(
+            update(db_module.Model)
+            .where(db_module.Model.provider.notin_(active_provider_names))
+            .values(is_active=False)
+        )
+
         # Delete stale inactive models older than 24h
         from sqlalchemy import and_
         cutoff = utc_now() - timedelta(hours=24)

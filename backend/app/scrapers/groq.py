@@ -1,203 +1,111 @@
-"""Groq free models scraper."""
+"""Groq free models scraper from public docs."""
 import logging
+import re
+from io import StringIO
 from typing import List
+
+import pandas as pd
 
 from app.scrapers.base import BaseScraper, ModelData
 
 logger = logging.getLogger(__name__)
 
-# Groq provides free access with rate limits
-GROQ_FREE_MODELS = [
-    {
-        "id": "llama-3.3-70b-versatile",
-        "name": "Llama 3.3 70B Versatile",
-        "context": 131072,
-        "rpm": 30,
-        "tpm": 100000,
-        "rpd": 14400,
-        "tool_calling": True,
-    },
-    {
-        "id": "llama-3.1-8b-instant",
-        "name": "Llama 3.1 8B Instant",
-        "context": 131072,
-        "rpm": 30,
-        "tpm": 100000,
-        "rpd": 14400,
-        "tool_calling": True,
-    },
-    {
-        "id": "llama3-70b-8192",
-        "name": "Llama 3 70B",
-        "context": 8192,
-        "rpm": 30,
-        "tpm": 100000,
-        "rpd": 14400,
-        "tool_calling": True,
-    },
-    {
-        "id": "llama3-8b-8192",
-        "name": "Llama 3 8B",
-        "context": 8192,
-        "rpm": 30,
-        "tpm": 100000,
-        "rpd": 14400,
-        "tool_calling": True,
-    },
-    {
-        "id": "mixtral-8x7b-32768",
-        "name": "Mixtral 8x7B",
-        "context": 32768,
-        "rpm": 30,
-        "tpm": 100000,
-        "rpd": 14400,
-        "tool_calling": True,
-    },
-    {
-        "id": "gemma2-9b-it",
-        "name": "Gemma 2 9B IT",
-        "context": 8192,
-        "rpm": 30,
-        "tpm": 15000,
-        "rpd": 14400,
-        "tool_calling": False,
-    },
-    {
-        "id": "gemma-7b-it",
-        "name": "Gemma 7B IT",
-        "context": 8192,
-        "rpm": 30,
-        "tpm": 15000,
-        "rpd": 14400,
-        "tool_calling": False,
-    },
-    {
-        "id": "deepseek-r1-distill-llama-70b",
-        "name": "DeepSeek R1 Distill Llama 70B",
-        "context": 131072,
-        "rpm": 30,
-        "tpm": 6000,
-        "rpd": 1000,
-        "tool_calling": False,
-        "reasoning": True,
-    },
-    {
-        "id": "qwen-2.5-32b",
-        "name": "Qwen 2.5 32B",
-        "context": 131072,
-        "rpm": 30,
-        "tpm": 6000,
-        "rpd": 1000,
-        "tool_calling": True,
-    },
-    {
-        "id": "qwen-2.5-coder-32b",
-        "name": "Qwen 2.5 Coder 32B",
-        "context": 131072,
-        "rpm": 30,
-        "tpm": 6000,
-        "rpd": 1000,
-        "tool_calling": True,
-        "code_gen": True,
-    },
-    {
-        "id": "llama-3.2-11b-vision-preview",
-        "name": "Llama 3.2 11B Vision",
-        "context": 131072,
-        "rpm": 30,
-        "tpm": 7000,
-        "rpd": 14400,
-        "tool_calling": True,
-        "vision": True,
-        "multimodal": True,
-    },
-    {
-        "id": "llama-3.2-90b-vision-preview",
-        "name": "Llama 3.2 90B Vision",
-        "context": 131072,
-        "rpm": 15,
-        "tpm": 7000,
-        "rpd": 7000,
-        "tool_calling": True,
-        "vision": True,
-        "multimodal": True,
-    },
-    {
-        "id": "llama-3.2-1b-preview",
-        "name": "Llama 3.2 1B",
-        "context": 131072,
-        "rpm": 30,
-        "tpm": 7000,
-        "rpd": 14400,
-        "tool_calling": False,
-    },
-    {
-        "id": "llama-3.2-3b-preview",
-        "name": "Llama 3.2 3B",
-        "context": 131072,
-        "rpm": 30,
-        "tpm": 7000,
-        "rpd": 14400,
-        "tool_calling": False,
-    },
-    {
-        "id": "llama-guard-3-8b",
-        "name": "Llama Guard 3 8B",
-        "context": 131072,
-        "rpm": 30,
-        "tpm": 15000,
-        "rpd": 14400,
-        "tool_calling": False,
-    },
-]
-
 
 class GroqScraper(BaseScraper):
     PROVIDER_NAME = "Groq"
-    
+    MODELS_URL = "https://console.groq.com/docs/models"
+
     async def scrape(self) -> List[ModelData]:
-        """Scrape free models from Groq."""
+        """Scrape models from Groq's public models page."""
         models = []
-        
+
         try:
-            # Use known models directly (API requires auth for listing)
-            # If GROQ_API_KEY is set, we could try the API, but for scraping
-            # the free tier info, our curated list is more reliable
-            
-            # Fall back to known models
-            if not models:
-                for model_info in GROQ_FREE_MODELS:
-                    models.append(self._create_model(model_info))
-            
-            logger.info(f"Groq: Found {len(models)} free models")
-            
+            response = await self.client.get(
+                self.MODELS_URL,
+                headers={"User-Agent": "Mozilla/5.0 free-llm-leaderboard scraper"},
+            )
+            response.raise_for_status()
+
+            tables = pd.read_html(StringIO(response.text))
+            seen_ids = set()
+
+            for table in tables:
+                normalized_columns = [str(col).strip().lower() for col in table.columns]
+                if not any("model" in col for col in normalized_columns):
+                    continue
+
+                for _, row in table.iterrows():
+                    row_values = ["" if pd.isna(value) else str(value).strip() for value in row.tolist()]
+                    row_text = " ".join(row_values)
+                    model_id = self._extract_model_id(row_text)
+                    if not model_id or model_id in seen_ids:
+                        continue
+
+                    seen_ids.add(model_id)
+                    display_name = self._extract_display_name(row_text, model_id)
+                    context_window = self._extract_first_int(self._find_column_value(table, row, "context"))
+                    max_output_tokens = self._extract_first_int(self._find_column_value(table, row, "max"))
+                    rpm, tpm = self._extract_rate_limits(self._find_column_value(table, row, "rate"))
+                    description = row_text.replace(display_name, "", 1)
+                    caps = self._detect_capabilities(f"{model_id} {description}")
+
+                    models.append(ModelData(
+                        provider=self.PROVIDER_NAME,
+                        model_id=model_id,
+                        display_name=display_name,
+                        endpoint="https://api.groq.com/openai/v1/chat/completions",
+                        context_window=context_window,
+                        max_output_tokens=max_output_tokens,
+                        rpm=rpm,
+                        tpm=tpm,
+                        rpd=0,
+                        tool_calling=caps["tool_calling"],
+                        multimodal=caps["multimodal"],
+                        reasoning=caps["reasoning"],
+                        code_gen=caps["code_gen"] or "coder" in model_id.lower(),
+                        vision=caps["vision"],
+                        audio=caps["audio"] or "whisper" in model_id.lower(),
+                        json_mode=caps["tool_calling"] or "json" in row_text.lower(),
+                        free_tier_status="free_tier",
+                        free_tier_conditions="Parsed from Groq public models page",
+                        model_url=self.MODELS_URL,
+                        raw_data={"source": "groq_docs", "row": row_values},
+                    ))
+
+            logger.info("Groq: Found %s live models", len(models))
+
         except Exception as e:
-            logger.error(f"Groq scrape error: {e}")
-        
+            logger.error("Groq scrape error: %s", e)
+
         return models
-    
-    def _create_model(self, info: dict) -> ModelData:
-        model_id = info["id"]
-        caps = self._detect_capabilities(model_id)
-        
-        return ModelData(
-            provider=self.PROVIDER_NAME,
-            model_id=model_id,
-            display_name=info["name"],
-            endpoint="https://api.groq.com/openai/v1/chat/completions",
-            context_window=info["context"],
-            max_output_tokens=info["context"] // 4,
-            rpm=info.get("rpm", 30),
-            tpm=info.get("tpm", 100000),
-            rpd=info.get("rpd", 14400),
-            tool_calling=info.get("tool_calling", caps["tool_calling"]),
-            multimodal=caps["multimodal"] or info.get("multimodal", False),
-            reasoning=info.get("reasoning", caps["reasoning"]),
-            code_gen=info.get("code_gen", caps["code_gen"]) or "coder" in model_id.lower(),
-            vision=info.get("vision", caps["vision"]),
-            audio=caps["audio"],
-            json_mode=True,
-            free_tier_status="fully_free",
-            free_tier_conditions="Free with rate limits, requires API key",
-            model_url=f"https://groq.com/models",
-        )
+
+    def _find_column_value(self, table, row, keyword: str) -> str:
+        for column in table.columns:
+            if keyword in str(column).strip().lower():
+                value = row[column]
+                return "" if pd.isna(value) else str(value)
+        return ""
+
+    def _extract_model_id(self, text: str) -> str:
+        match = re.search(r"\b([a-z0-9][a-z0-9._/-]*[a-z0-9])\b", text)
+        return match.group(1) if match else ""
+
+    def _extract_display_name(self, text: str, model_id: str) -> str:
+        index = text.find(model_id)
+        prefix = text[:index].strip() if index != -1 else ""
+        return prefix or model_id
+
+    def _extract_first_int(self, text: str) -> int:
+        match = re.search(r"([\d,]+)", text or "")
+        return int(match.group(1).replace(",", "")) if match else 0
+
+    def _extract_rate_limits(self, text: str) -> tuple[int, int]:
+        rpm_match = re.search(r"([\d,]+)\s*RPM", text or "", re.IGNORECASE)
+        tpm_match = re.search(r"([\d,]+)\s*(K)?\s*TPM", text or "", re.IGNORECASE)
+
+        rpm = int(rpm_match.group(1).replace(",", "")) if rpm_match else 0
+        tpm = 0
+        if tpm_match:
+            value = int(tpm_match.group(1).replace(",", ""))
+            tpm = value * 1000 if tpm_match.group(2) else value
+        return rpm, tpm
