@@ -1,0 +1,36 @@
+node_modules/
+dist/
+venv/
+__pycache__/
+*.pyc
+data/
+*.db
+.DS_Store
+backend/.DS_Store
+
+# Environment and local config
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.local
+
+# Secrets and credentials
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+*.jks
+.npmrc
+.pypirc
+.netrc
+*.tfvars
+*secret*
+*secrets*
+service-account*.json
+firebase*.json
+
+# OS/editor noise
+.DS_Store
